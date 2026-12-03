@@ -31,12 +31,13 @@ Claude Code 對話裡，Claude 常會給你一段 bash 要你自己跑：它的�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/band-guard-dark.webp">
-  <img src="docs/images/band-guard-light.webp" width="680" alt="三張卡片：cat .env.staging 已完成，但輸出 5 行沒有顯示，因為這類指令常印出金鑰；sudo systemctl restart nginx 標成要用終端機，只留複製按鈕；一段九行的 heredoc 只顯示前六行，寫著太長不能從這裡跑，只留複製按鈕">
+  <img src="docs/images/band-guard-light.webp" width="680" alt="兩張卡片：cat .env.staging 已完成，但輸出 5 行沒有顯示，因為這類指令常印出金鑰；sudo systemctl restart nginx 標成要用終端機，只留複製與移除按鈕">
 </picture>
 
 - `env`、`cat .env`、`gh auth token` 這類常把金鑰印出來的指令：輸出不顯示也不送回，只帶 exit code。
 - 要輸入密碼或確認的指令：這裡沒有地方打字，卡片標成「要用終端機」，只留複製。
-- 超過 7 行、卡片放不完的指令：看不完就不給按，只留複製。
+
+除了要你輸入的，其他指令再長都給按。
 
 <sub>卡片由 baton 自己的繪圖程式（<code>hooks/visual.ts</code>）畫出，輸出摘要與遮蔽結果是用 baton 的程式實際算的。指令、主機與 token 都是示例；按鈕和輸入框照版面排，是示意。</sub>
 
@@ -88,6 +89,8 @@ claude plugin marketplace update baton && claude plugin update baton@baton
 - Claude 回覆裡的 ` ```bash `／` ```sh `（`shell`、`zsh` 也算）區塊會自動變成卡片。只收主對話的回覆，子代理的不收。
 - 同一則回覆給的指令一張都不會少。超過 9 張時才清舊的：先清跑完的，再清跑過沒成功的，沒跑過的最後才清；正在跑的不清。
 - 卡片底下那一列：沒跑之前是**原因**，跑的時候是最後一行輸出，跑完是結果（完成、exit N、已停止、要用終端機）。
+- 長指令：卡片照帶子的寬度折行，整段畫到 10 行；跑完的結果縮成卡片剩下的行數，整張卡不會超出帶子。
+  比 10 行還長的只畫開頭、標出還有幾行，一樣可以按，全文按 ⧉ 複製來看。
 - 按鈕：▶ 執行、■ 停止、↻ 再跑一次；⧉ 複製指令（不含原因那一行）；✕ 拿掉這一張（不打算跑的；正在跑的要先停止）。
 - 數字鍵：點一下帶子讓它取得焦點，按卡片上的數字執行對應的那張（1–9）。
 - 放不下時：頁首的「↑ 上面 N 筆／↓ 下面 N 筆」、卡片下方的預覽列，或在帶子上用滾輪換張。
@@ -98,7 +101,7 @@ claude plugin marketplace update baton && claude plugin update baton@baton
 ## 安全須知
 
 - **按下去就是你本人在跑**：不經過 Claude 的權限規則和 hooks（例如擋 `git push` 的 hook）。卡片的用意是讓你看清楚再按。
-- **看不完的不給按**：超過 7 行、卡片放不完的指令沒有執行鈕，只能複製。
+- **很長的指令只畫開頭**：折行後超過 10 行的照樣有執行鈕，但沒畫出來的部分卡片上看不到。按之前先按 ⧉ 複製看完整指令。
 - **沒有終端機可以輸入**：要密碼或確認的指令（sudo 要密碼、ssh 金鑰密碼、互動登入）會失敗，卡片標成「要用終端機」，只留複製。
 - git 的 repo hooks（pre-commit 這類）不會跑；指令會一直跑到結束或你按停止。
 - **金鑰遮蔽是比對已知格式**：私鑰、GitLab／GitHub token、`sk-` 系列 key、AWS、Slack、Google key、JWT、
@@ -108,7 +111,9 @@ claude plugin marketplace update baton && claude plugin update baton@baton
 
 ## 它怎麼跟 Claude 溝通
 
-- baton 在 Claude 的系統提示加一小段規則：bash 區塊第一行寫 `# 原因：…`、一個區塊放一個完整指令、超過 7 行不會有執行鈕、
+- baton 在 Claude 的系統提示加一小段規則：bash 區塊第一行寫 `# 原因：…`、一個區塊放一個完整指令、
+  整段控制在約 200 字元內，MR 說明這類長字放檔案或事後補（Claude 看不到帶子多寬，所以講字元數，不講行數；
+  這個數字和卡片用同一個常數，測試確認它在 50 欄寬的帶子也畫得完）、
   只有真的寫進回覆裡的區塊才會變卡片（在 recap 裡說「卡片放上去了」不算）、結果會以 `[指令帶子]` 開頭帶回。
   交了卡片就不再另外問你「按了沒」：桌面 app 的下一步框只放摘要，或真的另有要你決定的事，不放「推好了」這類按鈕。
 - 執行結果在最後一張卡跑完約 3 秒後，以「baton 送來的訊息」交給 Claude，自成一輪；Claude 還在回的話，等它這輪結束才送。

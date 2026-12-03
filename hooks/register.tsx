@@ -32,7 +32,19 @@ import {
 import type { RunOutcome } from './commands'
 import { redact } from './redact'
 import { BAND_MIN_ROWS, treeRows } from './stack'
-import { COL, TOOLBAR_ROW, bandHeader, cardRows, commandCard, lastFirst, runnable, windowFor, windowFrom } from './visual'
+import {
+  COL,
+  MAX_COMMAND_LINES,
+  SAFE_COMMAND_CHARS,
+  TOOLBAR_ROW,
+  bandHeader,
+  cardRows,
+  commandCard,
+  lastFirst,
+  runnable,
+  windowFor,
+  windowFrom,
+} from './visual'
 
 /**
  * 配 id 用的序號。
@@ -104,13 +116,19 @@ let drawn: { requestId: string; first: number; maxFirst: number } | null = null
  * 配一顆「推好了」，或問「要我直接跑嗎？」。同一步有兩個入口：按鈕只是說做了，卡片才是真的做了，而結果本來就會自己送回來。
  * 使用者得先應付那個框，或回一句「用卡片給我推」多繞一輪。下一步框不會把帶子藏起來（桌面版只在計畫核准、組織存取被擋時拿掉它），
  * 擋路的是 Claude 自己多問的那一句，所以規則寫給 Claude。
+ *
+ * 長度那條講字元數、不講行數（12-03）：卡片數的是照帶子寬度折完的行數，Claude 看不到寬度，
+ * 照原文數行會把一行 432 字元的指令當成 1 行。數字和卡片共用 visual.ts 的常數，測試咬住兩者一致。
  */
 const GUIDE = [
   'Shell commands you hand the user to run (a ```bash fenced block) become cards above the prompt,',
   'via the baton plugin: one press runs the command as the user, outside your permission rules and hooks.',
   '- Make the first line of each such block a comment saying briefly, in the user\'s language, why the user rather',
   '  than you has to run it: `# 原因：<one short sentence>`. The card shows it; a block without it is flagged.',
-  '- Keep each block one self-contained command the user can read in full; blocks over 7 lines get no run button.',
+  `- Keep each block one self-contained command the user can read in full on the card: under about ${SAFE_COMMAND_CHARS}`,
+  `  characters. The card wraps it to the panel's width and draws at most ${MAX_COMMAND_LINES} wrapped lines; a longer one`,
+  '  still gets a run button, but the user sees only its start. Put long free text (an MR description, a commit',
+  '  body) in a file or add it afterwards, not on the command line.',
   '- Use bash fences only for commands meant for the user to run; put illustrative snippets in other fences.',
   '- Only a block written out in your reply\'s own text becomes a card: write it before any tool call that ends',
   '  your turn (a wrap-up call that closing text follows does not end it). Saying a card is up (in a recap, a',
@@ -460,7 +478,7 @@ export const register: Register = on => {
                 </Box>
 
                 <Box flexDirection="row" gap={2} marginLeft={2}>
-                  {command.status === 'terminal' ? null : (
+                  {!runnable(command) ? null : (
                     <Button
                       key={`run-${command.id}`}
                       label={actionLabel(command)}
@@ -567,7 +585,7 @@ export const register: Register = on => {
                   按鈕浮到卡片外（10-22 真畫面）。執行中看得出在跑，靠的是底下那行輸出每秒在換。 */}
               <Svg key={`card-${command.id}`} source={card.source} alt={card.alt} />
               <Box position="absolute" top={TOOLBAR_ROW} right={1} flexDirection="row" gap={1}>
-                {runnable(command, cardPx) ? (
+                {runnable(command) ? (
                   <Button
                     key={`run-${command.id}`}
                     label={actionIcon(command)}

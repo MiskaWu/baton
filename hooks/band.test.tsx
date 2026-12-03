@@ -325,6 +325,31 @@ test('要輸入密碼的：標成要用終端機，執行鈕拿掉、只留複�
   }
 })
 
+// 12-03：一行 432 字元、說明帶中文的 git push。舊版在桌面板（82 欄）折成 9 行，超過 7 行就拿掉執行鈕、只能複製
+const PUSH_WITH_MR =
+  'git -C /home/someone/projects/workspace/server/.claude/worktrees/release-ci-port push origin hotfix/release-ci -o merge_request.create -o merge_request.target=release/v0.7.0-6 -o merge_request.remove_source_branch -o merge_request.label=branch -o merge_request.description="把發版分支 CI 搬進 release/v0.7.0-6（cherry-pick 自 main e451db97）。貼 branch 標籤在 dev 開分支環境，驗兩顆修正：a060552e 遠征通關後同步、97be3a8a 商店取消後重買。🤖 Generated with Claude Code"'
+const HUGE = Array.from({ length: 40 }, (_, i) => `echo ${i}`).join('\n')
+
+test('能執行的都要能點：很長的指令也有執行鈕，按下去跑的是全文（桌面板、終端機都是）', async ($, on) => {
+  const seen: string[][] = []
+  bottom(on)
+  fakeSpawn(on, seen, 'ok\n', 0)
+
+  for (const command of [PUSH_WITH_MR, HUGE]) {
+    for (const surface of SURFACES) {
+      await $.command.run({ ...RUN_CONTEXT, command: 'band', args: 'clear' })
+      await reply($, fence(command))
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'AbovePrompt', props: { ...PROPS, bodyColumns: 82 } })
+      const run = await button(ui, RUN)
+
+      expect(run).toBeDefined()
+      await ui.press({ key: String(run?.key) })
+      expect(seen.at(-1)?.[2]).toBe(command)
+      await ui.unmount()
+    }
+  }
+})
+
 test('複製按鈕把指令原文（含換行、不含原因那行）放上該介面的剪貼簿', async ($, on) => {
   const multiline = 'cat <<EOF > a.txt\nhi\nEOF'
   const copied: { text: string; surface: string }[] = []

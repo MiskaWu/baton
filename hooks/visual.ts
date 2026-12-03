@@ -213,12 +213,36 @@ export const TOOLBAR_COLS = 15
 const TOOLBAR_PX = TOOLBAR_COLS * COL
 
 /**
- * 卡片最多畫幾行指令。按得到「執行」的指令一定要全部看得到（你看過才按），
- * 所以超過的不給執行鈕，只能複製到終端機跑。
- * 7 行指令＋4 行結果（頭 1 行、⋯ 略過、尾 2 行）剛好是一張卡的上限 11 列（視窗 12 列減頁首）。
+ * 一張卡最多畫幾行字：指令＋底下那列合計。帶子視窗 12 列減頁首是 11 列，
+ * 照 rowsFor 換算剛好是「指令 n 行＋底下 m 行 ≤ 11」。
  */
-export const MAX_COMMAND_LINES = 7
+export const MAX_CARD_LINES = 11
+/** 底下那列最多幾行：輸出的頭 1 行、⋯ 略過、尾 2 行。 */
 export const MAX_NOTE_LINES = 4
+/**
+ * 指令最多整段畫幾行：留一行給底下那列，其餘都給指令；跑完的結果縮成剩下的行數（noteRoom）。
+ * 再長的只畫開頭、標出還有幾行，執行鈕照給，全文按 ⧉ 複製。
+ *
+ * ⟳ 12-03：原本固定 7 行（7＋4 行結果），超過就拿掉執行鈕。一行 432 字元的 git push 在 82 欄寬折成 9 行，
+ * 只能複製；而寫給 Claude 的規則講的是「超過 7 行」，它照原文數只有 1 行——兩邊用兩種量法。
+ * 負責人：能執行的都要能點。所以上限改照整張卡的高度算，按不按得到只看狀態（runnable），
+ * 寫給 Claude 的改成字元數（SAFE_COMMAND_CHARS）。
+ */
+export const MAX_COMMAND_LINES = MAX_CARD_LINES - 1
+
+/**
+ * 寫給 Claude 的長度：一行指令在這個字元數內，帶子窄到 NARROW_COLUMNS 欄也整段畫得出來。
+ * Claude 看不到帶子多寬，只能數字元；visual.test.ts 用長路徑開頭的指令咬住這兩個數。
+ * 12-03 量的（長路徑開頭，整段畫得出來的最多字元）：50 欄時接英文選項約 310、夾中文說明約 200；
+ * 82 欄（桌面板）時各約 610、320。中文一個字佔兩格，所以取 200。
+ */
+export const SAFE_COMMAND_CHARS = 200
+export const NARROW_COLUMNS = 50
+
+/** 指令畫了 n 行時，底下那列還能放幾行（至少一行）。 */
+function noteRoom(cmdLines: number): number {
+  return Math.max(1, Math.min(MAX_NOTE_LINES, MAX_CARD_LINES - cmdLines))
+}
 
 type Bottom = { tone: string; label: string; body: string; mono: boolean; dim?: boolean }
 
@@ -230,9 +254,10 @@ type Bottom = { tone: string; label: string; body: string; mono: boolean; dim?: 
 const BOTTOM: Record<Status, (c: CardCommand, width: number) => Bottom> = {
   idle: (c, width) => {
     if (tooLong(c, width)) {
-      // 原因照留，下一行說為什麼沒有執行鈕
+      // 原因照留，下一行說沒畫完、全文去哪裡看
       const why = c.reason ?? 'Claude 沒寫為什麼要你跑'
-      return { tone: 'sh', label: '原因', body: `${why}\n太長沒有全部顯示，不能從這裡跑：按「複製」到終端機看完再跑`, mono: false }
+      // 寫「複製」不寫 ⧉：圖裡的字靠字型備援，有的字型沒有 ⧉，會畫成方框
+      return { tone: 'sh', label: '原因', body: `${why}\n指令太長只畫了開頭：按「複製」看全文`, mono: false }
     }
     return c.reason === undefined
       ? { tone: 'none', label: '原因', body: 'Claude 沒寫為什麼要你跑', mono: false, dim: true }
@@ -251,9 +276,12 @@ export function bottomLine(c: CardCommand, width: number): Bottom {
 
 
 
-/** 這一筆給不給「執行」鈕：要你全部看得到才給；要輸入密碼的按了也沒用，只留複製。 */
-export function runnable(c: CardCommand, width: number): boolean {
-  return STATES[statusOf(c)].runnable && !tooLong(c, width)
+/**
+ * 這一筆給不給「執行」鈕：只看狀態。能執行的都給按（12-03 負責人），長短不管；
+ * 只有要你輸入密碼的不給——這裡沒有地方打字，按了也跑不完。
+ */
+export function runnable(c: CardCommand): boolean {
+  return STATES[statusOf(c)].runnable
 }
 
 
@@ -320,11 +348,31 @@ function rowsFor(cmdLines: number, noteLines: number): number {
   return Math.max(TOOLBAR_ROW + 2, Math.ceil((layout(cmdLines, noteLines).bottom + GAP_BELOW) / ROW))
 }
 
+/**
+ * 一張卡畫哪幾行：cardRows 與 commandCard 共用，量的高度和畫的高度不會分岔。
+ *
+ * 指令在 MAX_COMMAND_LINES 內就整段畫，底下那列放剩下的行數。再長的先算底下那列要幾行
+ * （原因＋「只畫了開頭」），指令畫剩下的，最後一行換成「⋯ 還有 N 行沒顯示」。
+ */
+function cardLayout(c: CardCommand, width: number) {
+  const all = commandLines(c, width)
+  const bottom = bottomLine(c, width)
+  let lines = all
+  let hidden = 0
+  if (all.length > MAX_COMMAND_LINES) {
+    const need = Math.min(MAX_NOTE_LINES, bottomLayout(bottom, width, MAX_COMMAND_LINES).length)
+    const shown = MAX_CARD_LINES - need - 1
+    lines = [...all.slice(0, shown), { text: '', cont: false }]
+    hidden = all.length - shown
+  }
+  const noteAll = bottomLayout(bottom, width, lines.length)
+  return { lines, hidden, bottom, noteAll, noteLines: Math.min(noteAll.length, noteRoom(lines.length)) }
+}
+
 /** 這張卡佔幾列（給視窗挑卡用，不畫）。 */
 export function cardRows(c: CardCommand, width: number): number {
-  const cmd = Math.min(commandLines(c, width).length, MAX_COMMAND_LINES)
-  const note = Math.min(bottomLayout(bottomLine(c, width), width, cmd).length, MAX_NOTE_LINES)
-  return rowsFor(cmd, note)
+  const at = cardLayout(c, width)
+  return rowsFor(at.lines.length, at.noteLines)
 }
 
 /**
@@ -336,13 +384,8 @@ export function cardRows(c: CardCommand, width: number): number {
  */
 export function commandCard(c: CardCommand, index: number, width: number): Drawing {
   const cmdRoom = width - GUTTER - PAD_R
-  const all = commandLines(c, width)
-  let lines = all.slice(0, MAX_COMMAND_LINES)
-  const hidden = all.length - lines.length
-  if (hidden > 0) lines = [...lines.slice(0, -1), { text: '', cont: false }]
-  const n = bottomLine(c, width)
-  const noteAll = bottomLayout(n, width, lines.length)
-  const notes = noteAll.slice(0, MAX_NOTE_LINES)
+  const { lines, hidden, bottom: n, noteAll, noteLines } = cardLayout(c, width)
+  const notes = noteAll.slice(0, noteLines)
   if (noteAll.length > notes.length) {
     const last = notes.length - 1
     // 輸出是一行一行的（用空白接），原因是被折開的一句話（直接接）
@@ -359,7 +402,7 @@ export function commandCard(c: CardCommand, index: number, width: number): Drawi
   lines.forEach((line, i) => {
     const y = FIRST_BASELINE + i * LH
     if (hidden > 0 && i === lines.length - 1) {
-      body += txt(GUTTER, y, 't3', 11, `⋯ 還有 ${hidden + 1} 行沒顯示`)
+      body += txt(GUTTER, y, 't3', 11, `⋯ 還有 ${hidden} 行沒顯示`)
       return
     }
     if (line.cont) body += txt(GUTTER - 1, y, 't3 m', CMD, '↳')
